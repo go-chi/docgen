@@ -79,8 +79,9 @@ func (md *MarkdownDoc) WriteIntro() {
 func (md *MarkdownDoc) WriteRoutes() {
 	md.buf.WriteString(fmt.Sprintf("## Routes\n\n"))
 
-	var buildRoutesMap func(parentPattern string, ar, nr, dr *DocRouter)
-	buildRoutesMap = func(parentPattern string, ar, nr, dr *DocRouter) {
+	routeTitles := make(map[string]string)
+	var buildRoutesMap func(parentPattern, parentTitle string, ar, nr, dr *DocRouter)
+	buildRoutesMap = func(parentPattern, parentTitle string, ar, nr, dr *DocRouter) {
 
 		nr.Middlewares = append(nr.Middlewares, dr.Middlewares...)
 
@@ -90,13 +91,15 @@ func (md *MarkdownDoc) WriteRoutes() {
 			nr.Routes = DocRoutes{}
 
 			if rt.Router != nil {
+				// Chi adds a catch-all suffix to the mount itself.
+				mount := strings.TrimSuffix(pat, "/*")
 				nnr := &DocRouter{}
 				nr.Routes[pat] = DocRoute{
-					Pattern:  pat,
+					Pattern:  mount,
 					Handlers: rt.Handlers,
 					Router:   nnr,
 				}
-				buildRoutesMap(pattern, ar, nnr, rt.Router)
+				buildRoutesMap(pattern, parentTitle+mount, ar, nnr, rt.Router)
 
 			} else if len(rt.Handlers) > 0 {
 				nr.Routes[pat] = DocRoute{
@@ -107,10 +110,15 @@ func (md *MarkdownDoc) WriteRoutes() {
 
 				// Remove the trailing slash if the handler is a subroute for "/"
 				routeKey := pattern
+				title := parentTitle + pat
 				if pat == "/" && len(routeKey) > 1 {
 					routeKey = routeKey[:len(routeKey)-1]
 				}
+				if pat == "/" && len(title) > 1 {
+					title = title[:len(title)-1]
+				}
 				md.Routes[routeKey] = copyDocRouter(*ar)
+				routeTitles[routeKey] = title
 
 			} else {
 				panic("not possible")
@@ -125,7 +133,7 @@ func (md *MarkdownDoc) WriteRoutes() {
 	// are going to render to markdown.
 	dr := md.Doc.Router
 	ar := DocRouter{}
-	buildRoutesMap("", &ar, &ar, &dr)
+	buildRoutesMap("", "", &ar, &ar, &dr)
 
 	// Generate the markdown to render the above structure
 	var printRouter func(depth int, dr DocRouter)
@@ -143,7 +151,7 @@ func (md *MarkdownDoc) WriteRoutes() {
 
 		// Routes
 		for _, rt := range dr.Routes {
-			md.buf.WriteString(fmt.Sprintf("%s- **%s**\n", tabs, normalizer(rt.Pattern)))
+			md.buf.WriteString(fmt.Sprintf("%s- **%s**\n", tabs, strings.ReplaceAll(rt.Pattern, "*", `\*`)))
 
 			if rt.Router != nil {
 				printRouter(depth+1, *rt.Router)
@@ -179,7 +187,7 @@ func (md *MarkdownDoc) WriteRoutes() {
 	for _, pat := range routePaths {
 		dr := md.Routes[pat]
 		md.buf.WriteString(fmt.Sprintf("<details>\n"))
-		md.buf.WriteString(fmt.Sprintf("<summary>`%s`</summary>\n", normalizer(pat)))
+		md.buf.WriteString(fmt.Sprintf("<summary>`%s`</summary>\n", routeTitles[pat]))
 		md.buf.WriteString(fmt.Sprintf("\n"))
 		printRouter(0, dr)
 		md.buf.WriteString(fmt.Sprintf("\n"))
@@ -215,11 +223,4 @@ func (md *MarkdownDoc) githubSourceURL(file string, line int) string {
 	}
 	// absolute
 	return fmt.Sprintf("https://%s#L%d", file, line)
-}
-
-func normalizer(s string) string {
-	if strings.Contains(s, "/*") {
-		return strings.Replace(s, "/*", "", -1)
-	}
-	return s
 }
